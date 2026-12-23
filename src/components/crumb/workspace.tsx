@@ -9,7 +9,7 @@ import { encodeShare } from "@/lib/crumb/share";
 import { downloadPng, downloadText, renderProjectSvg } from "@/lib/crumb/render-svg";
 import { buildSteps } from "@/lib/crumb/steps";
 import { useCrumb, WIRE_COLORS } from "@/lib/crumb/store";
-import type { BoardSize, PartDef } from "@/lib/crumb/types";
+import type { BoardSize, PartDef, Project } from "@/lib/crumb/types";
 import { computeNets } from "@/lib/crumb/nets";
 import { detectShorts } from "@/lib/crumb/shorts";
 import { validateProject } from "@/lib/crumb/validate";
@@ -25,7 +25,7 @@ import {
   rememberHintDismissed,
 } from "./shell";
 import { Cable, Check, FolderOpen, Redo2, Save, Trash2, Undo2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export function Workspace() {
   const project = useCrumb((s) => s.project);
@@ -695,8 +695,6 @@ function Inspector({
   const nets = useMemo(() => computeNets(project), [project]);
   const liveNets = nets.filter((n) => n.label || n.holes.length > 14);
   const [done, setDone] = useState<Record<number, boolean>>({});
-  const [draft, setDraft] = useState("");
-  const [jsonErr, setJsonErr] = useState<string | null>(null);
   const selectedPart = project.parts.find((p) => p.id === selected);
   const selectedDef = selectedPart ? getPart(selectedPart.def) : undefined;
   const updateSelected = useCrumb((s) => s.updateSelected);
@@ -860,27 +858,53 @@ function Inspector({
           ))}
         </ol>
       </section>
-      {jsonOpen && (
-        <section>
-          <p className="text-xs font-medium uppercase tracking-wide text-muted">Project file</p>
-          <textarea
-            className="mt-2 h-56 w-full rounded-md border border-border bg-surface p-3 font-mono text-xs text-fg"
-            value={draft || JSON.stringify(project, null, 2)}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              try {
-                setProject(parseProject(JSON.parse(e.target.value)));
-                setJsonErr(null);
-              } catch (err) {
-                if (err instanceof SyntaxError) setJsonErr("Invalid JSON");
-                else setJsonErr(err instanceof Error ? err.message : "Invalid JSON");
-              }
-            }}
-          />
-          {jsonErr && <p className="mt-1 text-xs text-bad">{jsonErr}</p>}
-        </section>
-      )}
+      {jsonOpen && <ProjectJsonEditor project={project} onProject={setProject} />}
       <p className="text-xs text-muted">MCP tools live in the repo as a local stdio server. Same JSON either way.</p>
     </div>
+  );
+}
+
+function ProjectJsonEditor({ project, onProject }: { project: Project; onProject: (project: Project) => void }) {
+  const [draft, setDraft] = useState(() => JSON.stringify(project, null, 2));
+  const [err, setErr] = useState<string | null>(null);
+  // Identity of the project this editor last produced. Undo, redo, or any
+  // other outside change gives a different object and refreshes the text.
+  const applied = useRef<Project | null>(null);
+
+  useEffect(() => {
+    if (applied.current === project) return;
+    applied.current = null;
+    setDraft(JSON.stringify(project, null, 2));
+    setErr(null);
+  }, [project]);
+
+  return (
+    <section>
+      <p className="text-xs font-medium uppercase tracking-wide text-muted">Project file</p>
+      <textarea
+        className="mt-2 h-56 w-full rounded-md border border-border bg-surface p-3 font-mono text-xs text-fg"
+        aria-label="Project JSON"
+        spellCheck={false}
+        value={draft}
+        onChange={(e) => {
+          const text = e.target.value;
+          setDraft(text);
+          try {
+            const next = parseProject(JSON.parse(text));
+            applied.current = next;
+            onProject(next);
+            setErr(null);
+          } catch (parseError) {
+            if (parseError instanceof SyntaxError) setErr("Invalid JSON");
+            else setErr(parseError instanceof Error ? parseError.message : "Invalid JSON");
+          }
+        }}
+      />
+      {err && (
+        <p className="mt-1 text-xs text-bad" role="alert">
+          {err}
+        </p>
+      )}
+    </section>
   );
 }
