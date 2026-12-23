@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -12,7 +12,10 @@ function sandbox() {
   const insideFile = join(root, "board.json");
   writeFileSync(insideFile, '{"version":1}\n');
   writeFileSync(join(outside, "secret.json"), '{"token":"UNIQUE_SECRET_SNIPPET_13"}\n');
-  return { root, outside, insideFile };
+  // On macOS tmpdir() is a symlink (/var -> /private/var). resolveAllowedPath
+  // returns real paths, so compare against the real location of the sandbox.
+  const realRoot = realpathSync(root);
+  return { root, outside, insideFile, realRoot };
 }
 
 function cleanup(box) {
@@ -33,12 +36,13 @@ function assertDenied(fn) {
 test("relative and absolute paths inside the root are allowed", () => {
   const box = sandbox();
   try {
+    const expected = join(box.realRoot, "board.json");
     const relative = resolveAllowedPath("board.json", box.root);
-    assert.equal(relative, resolve(box.insideFile));
+    assert.equal(relative, expected);
     const absolute = resolveAllowedPath(box.insideFile, box.root);
-    assert.equal(absolute, resolve(box.insideFile));
+    assert.equal(absolute, expected);
     const nested = resolveAllowedPath("mcp/../board.json", box.root);
-    assert.equal(nested, resolve(box.insideFile));
+    assert.equal(nested, expected);
   } finally {
     cleanup(box);
   }
@@ -48,7 +52,7 @@ test("missing files are allowed when the parent stays under the root", () => {
   const box = sandbox();
   try {
     const missing = resolveAllowedPath("new/project.json", box.root);
-    assert.equal(missing, join(resolve(box.root), "new", "project.json"));
+    assert.equal(missing, join(box.realRoot, "new", "project.json"));
   } finally {
     cleanup(box);
   }
@@ -99,7 +103,7 @@ test("symlink that stays under the root is allowed", () => {
     const target = join(box.root, "sub", "real.json");
     writeFileSync(target, "{}\n");
     symlinkSync(target, join(box.root, "alias.json"));
-    assert.equal(resolveAllowedPath("alias.json", box.root), resolve(target));
+    assert.equal(resolveAllowedPath("alias.json", box.root), join(box.realRoot, "sub", "real.json"));
   } finally {
     cleanup(box);
   }

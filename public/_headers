@@ -54,3 +54,7 @@
 /site.webmanifest
   ! Cache-Control
   Cache-Control: public, max-age=0, must-revalidate
+
+/sitemap.xml
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
