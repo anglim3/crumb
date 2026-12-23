@@ -1,7 +1,7 @@
 import { detectShorts } from "./shorts.ts";
 import { BOARD_SPECS } from "./board.ts";
 import { getPart } from "./catalog.ts";
-import { holeId, parseHole } from "./holes.ts";
+import { holeId, isBoardHole, parseHole } from "./holes.ts";
 import { dipPinHole, holeInBounds, occupiedHoles, resolveEndpoint } from "./layout.ts";
 import { leadHoles } from "./mutate.ts";
 import { computeNets } from "./nets.ts";
@@ -64,9 +64,10 @@ export function validateProject(project: Project): Issue[] {
         if (h) addOcc(holeId(h), part.id);
       }
     } else if (part.kind === "leaded") {
-      const from = parseHole(part.from);
-      const to = parseHole(part.to);
-      if (!from || !to) {
+      // Check every lead, not only the two endpoints: 3- and 4-pin parts keep
+      // their middle lead in `mid` and their extra leads in `legs`.
+      const parsed = leadHoles(part).map((raw) => parseHole(raw));
+      if (parsed.some((hole) => !hole)) {
         issues.push({
           level: "error",
           code: "bad-leads",
@@ -75,7 +76,8 @@ export function validateProject(project: Project): Issue[] {
         });
         continue;
       }
-      if (!holeInBounds(project, from) || !holeInBounds(project, to)) {
+      const holes = parsed.map((hole) => hole!);
+      if (holes.some((hole) => !holeInBounds(project, hole))) {
         issues.push({
           level: "error",
           code: "off-board",
@@ -83,7 +85,7 @@ export function validateProject(project: Project): Issue[] {
           refs: [part.id],
         });
       }
-      for (const hole of leadHoles(part)) addOcc(hole, part.id);
+      for (const hole of holes) addOcc(holeId(hole), part.id);
     }
   }
 
@@ -109,6 +111,20 @@ export function validateProject(project: Project): Issue[] {
         message: `Wire ${wire.id} does not resolve to holes or module pins`,
         refs: [wire.id],
       });
+      continue;
+    }
+    for (const [raw, hole] of [
+      [wire.from, a],
+      [wire.to, b],
+    ] as const) {
+      if (isBoardHole(hole) && !holeInBounds(project, hole)) {
+        issues.push({
+          level: "error",
+          code: "off-board",
+          message: `Wire ${wire.id} ends at ${raw}, which is not on this board`,
+          refs: [wire.id],
+        });
+      }
     }
   }
 
