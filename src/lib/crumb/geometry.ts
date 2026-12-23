@@ -86,17 +86,25 @@ export function boardGeom(size: BoardSize): BoardGeom {
   return { width, height, boardWidth: width, pitch, pad, boardX: 0, rowY, colX, railX, holeXY };
 }
 
+/** Board rows a module card takes up, rounded up. Used to stack cards without overlap. */
+export function moduleCardRows(defId: string): number {
+  const pins = getPart(defId)?.pins.length ?? 1;
+  const h = MODULE_HEADER_H + Math.max(1, pins) * MODULE_PIN_PITCH + MODULE_FOOTER;
+  return Math.ceil(h / PITCH);
+}
+
 function hasModuleSlot(project: Project, slot: 0 | 1): boolean {
   return project.parts.some((p) => p.kind === "module" && p.slot === slot);
 }
 
 export function moduleCardGeom(project: Project, part: PlacedModule, geom: BoardGeom): ModuleCardGeom {
-  const spec = BOARD_SPECS[project.board];
   const def = getPart(part.def);
   const pins = def?.pins ?? [];
   const w = MODULE_CARD_W;
   const h = MODULE_HEADER_H + Math.max(1, pins.length) * MODULE_PIN_PITCH + MODULE_FOOTER;
-  const row = Math.min(spec.rows, Math.max(1, part.offsetRow));
+  // offsetRow is not clamped to the board: cards stacked below the board in a
+  // margin still render there, and projectGeom grows the canvas to fit them.
+  const row = Math.max(1, part.offsetRow);
   const y = geom.rowY(row) - 10;
   const x = part.slot === 0 ? geom.boardX - MODULE_GAP - w : geom.boardX + geom.boardWidth + MODULE_GAP;
   // Slot 0: card sits in the left margin, pads on the board-facing (right) edge.

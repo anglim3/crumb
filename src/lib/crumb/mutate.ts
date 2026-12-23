@@ -1,7 +1,8 @@
 import { getPart } from "./catalog.ts";
+import { moduleCardRows } from "./geometry.ts";
 import { holeId, isBoardHole, parseHole } from "./holes.ts";
 import { nextId } from "./ids.ts";
-import type { BoardSize, PlacedLeaded, PlacedPart, Project, Wire } from "./types.ts";
+import type { BoardSize, PlacedLeaded, PlacedModule, PlacedPart, Project, Wire } from "./types.ts";
 
 export function setBoard(project: Project, board: BoardSize): Project {
   return { ...project, board };
@@ -63,6 +64,31 @@ export function placeModule(project: Project, defId: string, slot: 0 | 1, offset
     );
   const part: PlacedPart = { kind: "module", id: pid, def: defId, slot, offsetRow };
   return { ...project, parts: [...project.parts.filter((p) => p.id !== pid), part] };
+}
+
+/**
+ * Pick a margin and starting row for a new module card that does not overlap
+ * the cards already in that margin. The right margin is preferred on a tie.
+ */
+export function suggestModulePlacement(project: Project, defId: string): { slot: 0 | 1; offsetRow: number } {
+  const span = moduleCardRows(defId);
+  let best: { slot: 0 | 1; offsetRow: number } | null = null;
+  for (const slot of [1, 0] as const) {
+    const cards = project.parts
+      .filter((p): p is PlacedModule => p.kind === "module" && p.slot === slot)
+      .map((p) => {
+        const start = Math.max(1, p.offsetRow);
+        return { start, end: start + moduleCardRows(p.def) + 1 };
+      })
+      .sort((a, b) => a.start - b.start);
+    let row = 1;
+    for (const card of cards) {
+      if (row + span + 1 <= card.start) break;
+      if (row < card.end) row = card.end;
+    }
+    if (!best || row < best.offsetRow) best = { slot, offsetRow: row };
+  }
+  return best!;
 }
 
 export function updatePart(project: Project, id: string, patch: Partial<PlacedPart>): Project {

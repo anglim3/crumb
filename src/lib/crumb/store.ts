@@ -17,6 +17,7 @@ import {
   placeDip,
   placeLeadedHoles,
   placeModule,
+  suggestModulePlacement,
   removePart,
   removeWire,
   setBoard,
@@ -144,8 +145,8 @@ export const useCrumb = create<CrumbState>((set, get) => {
       if (s.tool === "place" && s.pendingDef) {
         const def = getPart(s.pendingDef);
         if (def?.class === "module" || (def?.class === "power" && !def.defaultSpan)) {
-          const modules = s.project.parts.filter((p) => p.kind === "module").length;
-          commit(placeModule(s.project, s.pendingDef, 1, 3 + modules * 5), {
+          const { slot, offsetRow } = suggestModulePlacement(s.project, s.pendingDef);
+          commit(placeModule(s.project, s.pendingDef, slot, offsetRow), {
             tool: "select",
             pendingDef: null,
             placeClicks: [],
@@ -266,7 +267,8 @@ export const useCrumb = create<CrumbState>((set, get) => {
         );
         return;
       }
-      commit(placeModule(s.project, part.def, part.slot, part.offsetRow + 5));
+      const { slot, offsetRow } = suggestModulePlacement(s.project, part.def);
+      commit(placeModule(s.project, part.def, slot, offsetRow));
     },
     moveSelected: (dRow) => {
       const s = get();
