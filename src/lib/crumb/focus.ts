@@ -1,6 +1,6 @@
 import { getPart } from "./catalog.ts";
 import { holeId } from "./holes.ts";
-import { dipPinHole } from "./layout.ts";
+import { dipPinHole, resolveEndpoint } from "./layout.ts";
 import { leadHoles } from "./mutate.ts";
 import type { Project } from "./types.ts";
 
@@ -43,8 +43,12 @@ export function focusedHoles(project: Project, selected: string | null): Set<str
     for (const pin of pins) holes.add(`${part.id}.${pin.id}`);
   }
   if (wire) {
-    holes.add(wire.from);
-    holes.add(wire.to);
+    // Wire endpoints can be pin names (u1.8) or non-canonical hole text, while
+    // the board draws holes by canonical id (10-f). Resolve before comparing.
+    for (const raw of [wire.from, wire.to]) {
+      const resolved = resolveEndpoint(project, raw);
+      holes.add(resolved ? holeId(resolved) : raw);
+    }
   }
   return holes;
 }
