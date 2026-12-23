@@ -78,24 +78,25 @@ export function resolveEndpoint(project: Project, raw: string): HoleRef | null {
   }
   if (part.kind === "leaded") {
     const def = getPart(part.def);
-    const first = def?.pins[0]?.id ?? "a";
-    const last = def?.pins[def.pins.length - 1]?.id ?? "b";
-    if (pin.pin === first || pin.pin === "1" || pin.pin === "a" || pin.pin === "pos") {
-      return parseHole(part.from);
+    const pins = def?.pins ?? [];
+    // leadHoles() is ordered from, optional mid, optional legs, to — the same
+    // order as the catalog pin list. Match by id, label, or alias first so
+    // 3-pin and 4-pin parts resolve their middle and extra leads correctly.
+    const holes = leadHoles(part);
+    const lead = (raw: string | undefined) => (raw == null ? null : parseHole(raw));
+    const index = pins.findIndex((p) => pinKeyMatches(p, pin.pin));
+    if (index >= 0 && index < holes.length) return lead(holes[index]);
+    const q = pin.pin.toLowerCase();
+    if (q === "mid") return lead(holes[1] ?? holes[0]);
+    if (q === "1" || q === "a" || q === "pos" || q === "+") return lead(holes[0]);
+    if (/^\d+$/.test(q)) {
+      const i = Number(q) - 1;
+      return i >= 0 && i < holes.length ? lead(holes[i]) : null;
     }
-    if (
-      pin.pin === last ||
-      pin.pin === String(def?.pins.length ?? 2) ||
-      pin.pin === "b" ||
-      pin.pin === "neg" ||
-      pin.pin === "k"
-    ) {
-      return parseHole(part.to);
+    if (q === "b" || q === "neg" || q === "k" || q === "-" || q === "−") {
+      return lead(holes[holes.length - 1]);
     }
-    if (pin.pin === "2" || pin.pin === def?.pins[1]?.id || pin.pin === "mid") {
-      return parseHole(part.mid ?? part.from);
-    }
-    return parseHole(part.from);
+    return null;
   }
   // Any kind: "module" — pin list comes from the catalog def, not a per-part special case.
   if (part.kind === "module") {
