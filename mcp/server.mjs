@@ -14,6 +14,8 @@ import { closeSync, constants, existsSync, openSync, readFileSync, writeFileSync
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseProject } from "../src/lib/crumb/mutate.ts";
+import { computeNets } from "../src/lib/crumb/nets.ts";
 import { validateProject } from "../src/lib/crumb/validate.ts";
 import { detectShorts } from "../src/lib/crumb/shorts.ts";
 import { PathNotAllowedError, resolveAllowedPath } from "./paths.mjs";
@@ -25,6 +27,13 @@ class InvalidProjectFileError extends Error {
   constructor() {
     super("Invalid project file");
     this.name = "InvalidProjectFileError";
+  }
+}
+
+class InvalidToolInputError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "InvalidToolInputError";
   }
 }
 
@@ -71,8 +80,10 @@ const TOOLS = [
         from: { type: "string" },
         to: { type: "string" },
         mid: { type: "string" },
-        slot: { type: "number" },
-        offsetRow: { type: "number" },
+        legs: { type: "array", items: { type: "string" }, description: "Extra leads after mid; 4-pin parts need one" },
+        value: { type: "string", description: "Resistor or capacitor value, for example 1k" },
+        slot: { type: "number", enum: [0, 1], description: "0 = left of the rails, 1 = right (default 1)" },
+        offsetRow: { type: "number", description: "Approximate board row for the module card (default 3)" },
       },
       required: ["def", "kind"],
     },
@@ -111,7 +122,7 @@ const TOOLS = [
   },
   {
     name: "list_nets",
-    description: "List jumper endpoints in the project file",
+    description: "List electrical nets: connected holes and the supply rail each net reaches",
     inputSchema: {
       type: "object",
       properties: { path: { type: "string" } },
@@ -137,10 +148,31 @@ function load(path = defaultPath) {
     throw new InvalidProjectFileError();
   }
   try {
-    return JSON.parse(text);
+    return parseProject(JSON.parse(text));
   } catch {
     throw new InvalidProjectFileError();
   }
+}
+
+function nextId(existing, prefix) {
+  const used = new Set(existing);
+  let n = 1;
+  while (used.has(`${prefix}${n}`)) n += 1;
+  return `${prefix}${n}`;
+}
+
+function requireString(value, label) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new InvalidToolInputError(`${label} must be a non-empty string`);
+  }
+  return value;
+}
+
+function requireCatalogDef(def) {
+  if (typeof def !== "string" || !CATALOG.some((p) => p.id === def)) {
+    throw new InvalidToolInputError(`Unknown catalog part: ${String(def)}`);
+  }
+  return def;
 }
 
 function save(project, path = defaultPath) {
@@ -176,29 +208,58 @@ function handleTool(name, args = {}) {
   }
   if (name === "get_board") return load(path);
   if (name === "set_project") {
-    save(args.project, path);
+    let project;
+    try {
+      project = parseProject(args.project);
+    } catch (err) {
+      throw new InvalidToolInputError(err instanceof Error ? err.message : "Invalid project file");
+    }
+    save(project, path);
     return { ok: true, path };
   }
   if (name === "place_part") {
     const project = load(path);
-    const id = args.id || `${args.kind[0]}${project.parts.length + 1}`;
-    if (args.kind === "dip") {
-      project.parts.push({ kind: "dip", id, def: args.def, anchor: args.anchor });
-    } else if (args.kind === "leaded") {
-      project.parts.push({
-        kind: "leaded",
-        id,
-        def: args.def,
-        from: args.from,
-        to: args.to,
-        mid: args.mid,
-        value: args.value,
-      });
+    const kind = requireString(args.kind, "kind");
+    const def = requireCatalogDef(args.def);
+    if (!["dip", "leaded", "module"].includes(kind)) {
+      throw new InvalidToolInputError(`kind must be dip, leaded, or module, not ${kind}`);
+    }
+    const id = args.id
+      ? requireString(args.id, "id")
+      : nextId(
+          project.parts.map((p) => p.id),
+          kind[0],
+        );
+    if (project.parts.some((p) => p.id === id)) {
+      throw new InvalidToolInputError(`A part with id ${id} already exists`);
+    }
+    if (kind === "dip") {
+      const anchor = requireString(args.anchor, "anchor");
+      project.parts.push({ kind: "dip", id, def, anchor });
+    } else if (kind === "leaded") {
+      const from = requireString(args.from, "from");
+      const to = requireString(args.to, "to");
+      const part = { kind: "leaded", id, def, from, to };
+      if (args.mid !== undefined) part.mid = requireString(args.mid, "mid");
+      if (args.legs !== undefined) {
+        if (!Array.isArray(args.legs) || args.legs.some((hole) => typeof hole !== "string" || hole.trim() === "")) {
+          throw new InvalidToolInputError("legs must be an array of hole names");
+        }
+        if (args.legs.length) part.legs = args.legs;
+      }
+      if (args.value !== undefined) part.value = requireString(args.value, "value");
+      project.parts.push(part);
     } else {
+      if (args.slot !== undefined && args.slot !== 0 && args.slot !== 1) {
+        throw new InvalidToolInputError("slot must be 0 or 1");
+      }
+      if (args.offsetRow !== undefined && !Number.isFinite(args.offsetRow)) {
+        throw new InvalidToolInputError("offsetRow must be a number");
+      }
       project.parts.push({
         kind: "module",
         id,
-        def: args.def,
+        def,
         slot: args.slot ?? 1,
         offsetRow: args.offsetRow ?? 3,
       });
@@ -208,8 +269,19 @@ function handleTool(name, args = {}) {
   }
   if (name === "add_wire") {
     const project = load(path);
-    const id = args.id || `w${project.wires.length + 1}`;
-    project.wires.push({ id, from: args.from, to: args.to, color: args.color || "#c45c4a" });
+    const from = requireString(args.from, "from");
+    const to = requireString(args.to, "to");
+    const color = args.color === undefined ? "#c45c4a" : requireString(args.color, "color");
+    const id = args.id
+      ? requireString(args.id, "id")
+      : nextId(
+          project.wires.map((w) => w.id),
+          "w",
+        );
+    if (project.wires.some((w) => w.id === id)) {
+      throw new InvalidToolInputError(`A wire with id ${id} already exists`);
+    }
+    project.wires.push({ id, from, to, color });
     save(project, path);
     return project;
   }
@@ -228,7 +300,7 @@ function handleTool(name, args = {}) {
   }
   if (name === "list_nets") {
     const project = load(path);
-    return project.wires.map((w) => ({ id: w.id, from: w.from, to: w.to }));
+    return computeNets(project);
   }
   throw new Error(`Unknown tool ${name}`);
 }
@@ -236,6 +308,7 @@ function handleTool(name, args = {}) {
 function publicErrorMessage(err) {
   if (err instanceof PathNotAllowedError) return "Path is not allowed";
   if (err instanceof InvalidProjectFileError) return "Invalid project file";
+  if (err instanceof InvalidToolInputError) return err.message;
   if (err instanceof SyntaxError) return "Invalid project file";
   if (err instanceof Error && /^Unknown tool /.test(err.message)) return err.message;
   return "Request failed";
