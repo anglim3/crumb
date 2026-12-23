@@ -15,8 +15,11 @@ export type Short = {
   refs: string[];
 };
 
-const PLUS = /^(vcc|vdd|vin|v\+|avcc|5v|3v3|3\.3v|\+vs|\+|pos)$/i;
-const MINUS = /^(gnd|vss|vee|agnd|v-|-|neg)$/i;
+// Supply pin names across the catalog. Numbered grounds (GND2), alternate
+// power inputs (VSYS, VBUS, VUSB, VIN) and the 3V output on some boards all
+// count as supply pins so tying them to the opposite rail is still a short.
+const PLUS = /^(vcc\d*|vdd\d*|vin\d*|v\+|avcc|5v|3v3|3\.3v|3v|vbus|vusb|vbat|vsys|\+vs|\+|pos)$/i;
+const MINUS = /^((a|d)?gnd\d*|vss\d*|vee\d*|agnd|v-?|[-−]|neg)$/i;
 
 function pinPolarity(label: string): "plus" | "minus" | null {
   const t = label.trim();
