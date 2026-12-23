@@ -1,3 +1,4 @@
+import { BOARD_SPECS } from "./board.ts";
 import { getPart } from "./catalog.ts";
 import { holeId, isBoardHole, parseHole } from "./holes.ts";
 import { nextId } from "./ids.ts";
@@ -126,14 +127,72 @@ export function leadHoles(part: PlacedLeaded): string[] {
   return holes;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function checkPart(raw: unknown, seen: Set<string>): void {
+  if (!isRecord(raw)) throw new Error("Not a Crumb file");
+  const { id, def, kind } = raw;
+  if (typeof id !== "string" || !id || typeof def !== "string" || !def) throw new Error("Not a Crumb file");
+  if (seen.has(id)) throw new Error(`Duplicate part id "${id}"`);
+  seen.add(id);
+  if (kind === "dip") {
+    if (typeof raw.anchor !== "string") throw new Error(`Part ${id} is missing its pin 1 hole`);
+    return;
+  }
+  if (kind === "leaded") {
+    if (typeof raw.from !== "string" || typeof raw.to !== "string") {
+      throw new Error(`Part ${id} needs from and to holes`);
+    }
+    if (raw.mid !== undefined && typeof raw.mid !== "string") throw new Error(`Part ${id} has an invalid mid hole`);
+    if (
+      raw.legs !== undefined &&
+      (!Array.isArray(raw.legs) || raw.legs.some((hole: unknown) => typeof hole !== "string"))
+    ) {
+      throw new Error(`Part ${id} has invalid extra leads`);
+    }
+    if (raw.value !== undefined && typeof raw.value !== "string") throw new Error(`Part ${id} has an invalid value`);
+    return;
+  }
+  if (kind === "module") {
+    if ((raw.slot !== 0 && raw.slot !== 1) || typeof raw.offsetRow !== "number" || !Number.isFinite(raw.offsetRow)) {
+      throw new Error(`Part ${id} needs a side and a row`);
+    }
+    return;
+  }
+  throw new Error(`Part ${id} has an unknown kind`);
+}
+
+function checkWire(raw: unknown, seen: Set<string>): void {
+  if (!isRecord(raw)) throw new Error("Not a Crumb file");
+  const { id, from, to, color } = raw;
+  if (typeof id !== "string" || !id) throw new Error("Not a Crumb file");
+  if (seen.has(id)) throw new Error(`Duplicate wire id "${id}"`);
+  seen.add(id);
+  if (typeof from !== "string" || !from || typeof to !== "string" || !to || typeof color !== "string") {
+    throw new Error(`Wire ${id} needs from, to, and a color`);
+  }
+}
+
 export function parseProject(raw: unknown): Project {
-  if (!raw || typeof raw !== "object") throw new Error("Not a Crumb file");
-  const doc = raw as Project;
+  if (!isRecord(raw)) throw new Error("Not a Crumb file");
+  const doc = raw as Record<string, unknown>;
   if (doc.version !== 1 || !Array.isArray(doc.parts) || !Array.isArray(doc.wires)) {
     throw new Error("Not a Crumb file");
   }
   if (!doc.board) throw new Error("Missing board size");
-  return doc;
+  if (typeof doc.board !== "string" || !Object.prototype.hasOwnProperty.call(BOARD_SPECS, doc.board)) {
+    throw new Error(`Unknown board size "${String(doc.board)}"`);
+  }
+  if (typeof doc.name !== "string") throw new Error("Missing project name");
+
+  const partIds = new Set<string>();
+  for (const part of doc.parts) checkPart(part, partIds);
+  const wireIds = new Set<string>();
+  for (const wire of doc.wires) checkWire(wire, wireIds);
+
+  return raw as Project;
 }
 
 function prefixFor(defId: string): string {
